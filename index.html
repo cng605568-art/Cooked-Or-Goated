@@ -1761,29 +1761,68 @@ const Sound = (() => {
     out.gain.cancelScheduledValues(ctx.currentTime);
     out.gain.setValueAtTime(level(), ctx.currentTime);
   }
-  function unlock() {
-    if (!ctx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return;
-      ctx = new AC();
-      const squash = ctx.createDynamicsCompressor();
-      squash.threshold.value = -14;
-      squash.ratio.value = 6;
-      out = ctx.createGain();
-      // soft ceiling, so the bass drop gets loud without crackling
-      const ceiling = ctx.createWaveShaper();
-      ceiling.curve = Float32Array.from({ length: 1025 }, (_, i) => Math.tanh(((i - 512) / 512) * 2) * 0.97);
-      squash.connect(out);
-      out.connect(ceiling);
-      ceiling.connect(ctx.destination);
-      out.input = squash;
+  let waiting = [];      // sounds asked for while the phone was still waking up
+  let knocks = 0, lastKnock = 0;
+
+  function build() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return;
+    ctx = new AC();
+    const squash = ctx.createDynamicsCompressor();
+    squash.threshold.value = -14;
+    squash.ratio.value = 6;
+    out = ctx.createGain();
+    // soft ceiling, so the bass drop gets loud without crackling
+    const ceiling = ctx.createWaveShaper();
+    ceiling.curve = Float32Array.from({ length: 1025 }, (_, i) => Math.tanh(((i - 512) / 512) * 2) * 0.97);
+    squash.connect(out);
+    out.connect(ceiling);
+    ceiling.connect(ctx.destination);
+    out.input = squash;
+    if (!noiseBuf) {
       noiseBuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate);
       const d = noiseBuf.getChannelData(0);
       for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
-      applyLevel();
     }
-    if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    applyLevel();
+    ctx.onstatechange = awake;
   }
+  function awake() {
+    if (ctx?.state !== 'running') return;
+    knocks = 0;
+    const now = performance.now();
+    const ready = waiting.filter((w) => now - w.t < 450); // anything older would sound late
+    waiting = [];
+    ready.forEach((w) => w.fn());
+  }
+  /* Browsers only start sound from inside a real tap, and they disagree on
+     which event of the tap counts: for a finger it's the lift, not the touch.
+     So every one of them knocks. Phones also cut the sound when you switch
+     apps or lock the screen; the next tap brings it back. */
+  function unlock() {
+    if (!ctx || ctx.state === 'closed') build();
+    if (!ctx || ctx.state === 'running') return;
+    const now = performance.now();
+    if (now - lastKnock > 400) { lastKnock = now; knocks++; }
+    if (knocks > 3) { // resume isn't working (seen on iPhones after a call): start over
+      knocks = 0;
+      ctx.onstatechange = null;
+      ctx.close().catch(() => {});
+      build();
+      if (!ctx) return;
+    }
+    const hush = ctx.createBufferSource(); // iPhones want a sound started in the tap itself
+    hush.buffer = ctx.createBuffer(1, 1, 22050);
+    hush.connect(ctx.destination);
+    hush.start(0);
+    ctx.resume().then(awake).catch(() => {});
+  }
+  /* play now, or as soon as the sound wakes up */
+  const soon = (fn) => (...args) => {
+    if (ctx?.state === 'running') fn(...args);
+    else if (waiting.length < 6) waiting.push({ t: performance.now(), fn: () => fn(...args) });
+    else waiting = waiting.slice(1).concat({ t: performance.now(), fn: () => fn(...args) });
+  };
   function envelope(at, dur, gain, attack = 0.004) {
     const g = ctx.createGain();
     g.gain.setValueAtTime(0.0001, at);
@@ -1883,10 +1922,10 @@ const Sound = (() => {
 
   const claim = () => shared.set('cog:lead', TAB);
   const leads = () => { const l = shared.get('cog:lead'); return !l || l === TAB; };
-  const forRoom = (fn) => (...args) => { if (leads()) fn(...args); };
+  const forRoom = (fn) => soon((...args) => { if (leads()) fn(...args); });
 
   return {
-    unlock, claim, isMuted: () => muted,
+    unlock, claim, state: () => ctx?.state ?? 'none', isMuted: () => muted,
     toggle() {
       muted = !muted;
       mine.set('cog:mute', muted ? '1' : '0');
@@ -1899,17 +1938,18 @@ const Sound = (() => {
     loadClips, cut,
 
     /* ---------- taps ---------- */
-    thud() {
-      if (clip('thud', { gain: 0.6, rate: rand(0.93, 1.07) })) return;
+    thud: soon(() => {
+      if (clip('thud', { gain: 0.6, rate: rand(0.93, 1.07) })) { clip('tick', { gain: 0.35, rate: 0.8 }); return; } // the tick is what a phone speaker can play
       tone({ from: 175, to: 46, dur: 0.12, gain: 0.7 });
       noise({ dur: 0.035, gain: 0.25, from: 1800, to: 400 });
-    },
-    lock() {
+    }),
+    lock: soon(() => {
       if (clip('lock', { gain: 0.95 })) return;
       tone({ type: 'square', from: 330, dur: 0.06, gain: 0.16 });
       tone({ type: 'square', from: 660, dur: 0.11, gain: 0.16, at: 0.06 });
-    },
-    shutter: () => clip('shutter', { gain: 0.9 }),
+    }),
+    shutter: soon(() => clip('shutter', { gain: 0.9 })),
+    hello: soon(() => clip('msgIn', { gain: 0.9 }) || tone({ from: 660, to: 990, dur: 0.2, gain: 0.4 })),
 
     /* ---------- room events ---------- */
     pop: forRoom((step = 0) => {
@@ -1941,6 +1981,7 @@ const Sound = (() => {
     drop: forRoom((kind, tie) => {
       tone({ from: 165, to: 27, dur: 1.5, gain: 0.6, dirt: 2.4 });
       if (clip('boom', { gain: 1, long: true })) {
+        clip('slam', { gain: 0.45, long: true }); // phone speakers can't reach the bass
         if (kind === 'mistrial') clip('crickets', { gain: 0.75, at: 1, long: true });
         else if (tie) {
           clip('rimshot', { gain: 0.8, at: 1.25, long: true });
@@ -1980,6 +2021,7 @@ const Sound = (() => {
       const now = Date.now();
       if (now - (lastPlayed[`react:${name}`] || 0) < 900) return;
       lastPlayed[`react:${name}`] = now;
+      if (name === 'boom') clip('slam', { gain: 0.6, long: true });
       clip(name === 'goat' ? vary('goat', ['goat1', 'goat2']) : name, { gain: 0.7, long: true });
     }),
   };
@@ -2874,7 +2916,7 @@ const Act = {
     mine.set('cog:theme', next);
     shared.set('cog:theme', next);
   },
-  mute() { UI.muteIcon(Sound.toggle()); if (!Sound.isMuted()) Sound.thud(); },
+  mute() { UI.muteIcon(Sound.toggle()); if (!Sound.isMuted()) Sound.hello(); },
   notes() { Notes.toggle(); },
   leave,
 
@@ -3052,7 +3094,11 @@ document.addEventListener('pointerdown', (e) => {
   Sound.claim();
   if (!Notes.open && e.target.closest('.btn:not(:disabled), .card:not(:disabled), .chip, .kinds label')) Sound.thud();
 }, true);
+for (const type of ['pointerup', 'touchend', 'mousedown', 'click']) {
+  document.addEventListener(type, () => Sound.unlock(), { capture: true, passive: true });
+}
 document.addEventListener('touchstart', () => {}, { passive: true }); // lets :active fire on iOS
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Sound.state() !== 'none') Sound.unlock(); });
 document.addEventListener('input', (e) => {
   const t = e.target;
   if (t.id === 'codeInput') {
