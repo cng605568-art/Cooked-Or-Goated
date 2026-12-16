@@ -155,7 +155,10 @@ svg { display: block; }
   border-bottom: 3px solid var(--line);
 }
 .bar-title { font-size: 17px; white-space: nowrap; }
-.bar-room { margin-left: 12px; font-weight: 800; font-size: 14px; white-space: nowrap; }
+.bar-room { margin-left: 8px; padding: 6px 8px; background: none; border: 3px solid transparent; font-weight: 800; font-size: 14px; white-space: nowrap; }
+.bar-room:hover { border-color: currentColor; }
+.net { margin-left: 8px; padding: 4px 8px; background: #000; color: #fff; font-weight: 800; font-size: 12px; }
+:root[data-theme="dark"] .net { background: #F4F3EF; color: #000; }
 .bar .gap { flex: 1; }
 .bar .btn-small { min-height: 34px; box-shadow: none; margin-right: 4px; }
 .bar .btn-small:active { transform: translate(1px, 1px); box-shadow: none; }
@@ -492,6 +495,13 @@ svg { display: block; }
 .kinds .k-goated:has(:checked) { background: var(--lime); color: #000; }
 .sheet .row { display: flex; flex-wrap: wrap; gap: 12px; }
 .sheet .row .btn { flex: 1 1 140px; }
+.people { list-style: none; margin: 0; padding: 0; border: 3px solid var(--line); max-height: 46vh; overflow: auto; }
+.people li { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 5px 8px; background: var(--surface); border-bottom: 3px solid var(--line); }
+.people li:last-child { border-bottom: 0; }
+.people span:not(.av) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+.people small { font-size: 11px; font-weight: 800; }
+.people .btn { min-height: 34px; box-shadow: none; }
+.people .btn:active { box-shadow: none; }
 .count { font: 700 13px/1 var(--mono); justify-self: end; margin-top: -8px; }
 
 #story { background: #000; padding: 0; }
@@ -550,7 +560,7 @@ svg { display: block; }
 }
 @container (max-width: 520px) {
   .bar-title { display: none; }
-  .bar-room { margin-left: 0; font-size: 16px; }
+  .bar-room { margin-left: -8px; font-size: 16px; }
   .wait-left .row .btn { flex: 1 1 100%; }
   .crew { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
   .member p { font-size: 13px; padding: 5px 6px; }
@@ -564,6 +574,7 @@ svg { display: block; }
   .tools .btn { flex: 1; min-height: 44px; padding: 6px 10px; font-size: 15px; }
   .pips i { width: 15px; height: 15px; }
 }
+@media (pointer: coarse) { .wide-only { display: none; } }
 @media (max-width: 860px) {
   #app[data-screen="lobby"] .bar { color: #000; padding: 4px; min-height: 0; }
 }
@@ -657,7 +668,8 @@ svg { display: block; }
   <div class="main" id="main">
     <header class="bar">
       <span class="bar-title display">COOKED OR GOATED?</span>
-      <span class="bar-room mono" id="barRoom"></span>
+      <button class="bar-room mono" id="barRoom" data-act="people" type="button" title="Players and invite"></button>
+      <span class="net mono" id="netNote" role="status" hidden>Reconnecting</span>
       <span class="gap"></span>
       <button class="btn btn-small" data-act="leave" type="button">Leave</button>
       <button class="icon" data-act="theme" id="themeBtn" type="button" aria-label="Switch to dark mode"></button>
@@ -719,6 +731,20 @@ svg { display: block; }
       <button class="btn" type="button" data-act="custom-close">Cancel</button>
     </div>
   </form>
+</div>
+
+<div class="modal" id="people" role="dialog" aria-modal="true" aria-labelledby="peopleTitle" hidden>
+  <div class="sheet">
+    <h2 class="display" id="peopleTitle">Room <span class="mono" id="peopleCode"></span></h2>
+    <ul class="people" id="peopleList"></ul>
+    <p class="hint" id="peopleNote"></p>
+    <div class="row">
+      <button class="btn btn-cobalt" id="peopleInvite" data-act="invite" type="button">Invite link</button>
+      <button class="btn" data-act="copy-room" type="button">Copy code</button>
+      <button class="btn" id="peopleLock" data-act="lock" type="button">Lock the room</button>
+      <button class="btn" data-act="people-close" type="button">Done</button>
+    </div>
+  </div>
 </div>
 
 <div class="modal" id="story" role="dialog" aria-modal="true" aria-label="9:16 story card" hidden>
@@ -890,19 +916,21 @@ svg { display: block; }
 'use strict';
 
 /* ==================================================================
-   1. SETTINGS AND HELPERS
+   1. GAME CORE
+   No page code in here: settings, questions, bots and the rules.
+   The online server runs an exact copy of this block. After changing
+   it, run  node tools/sync-core.mjs  and redeploy the "room" function.
 ================================================================== */
+/* <core> */
 const VOTE_MS = 12000;      // length of a round
-const HOT_MS = 4000;        // countdown turns red under this
 const SETTLE_MS = 700;      // pause after the last vote so "6/6 voted" lands
 const REVEAL_MS = 1500;     // drumroll before the receipt shows
 const BOT_GAP = [800, 2200]; // each bot votes this long after the one before it
 const MAX_PLAYERS = 10;
-const STALE_MS = 90000;     // a tab this quiet has crashed or been closed
+const LOOK_COUNT = 12;      // faces to hand out
+const STALE_MS = 90000;     // a player this quiet has crashed or lost signal
 const AWAY_MS = 4000;       // grace period so a page refresh keeps your seat
 
-const $ = (sel, root = document) => root.querySelector(sel);
-const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
 const rand = (min, max) => min + Math.random() * (max - min);
 const pick = (list) => list[Math.floor(Math.random() * list.length)];
 const shuffle = (list) => {
@@ -913,11 +941,8 @@ const shuffle = (list) => {
   }
   return a;
 };
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
-const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 const curly = (s) => String(s).replace(/(^|[\s(])"/g, '$1\u201C').replace(/"/g, '\u201D').replace(/(^|[\s(])'/g, '$1\u2018').replace(/'/g, '\u2019');
-const pctText = (n) => `${Number.isInteger(n) ? n : n.toFixed(1)}%`;
 
 function makeCode() {
   const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -928,7 +953,7 @@ const cleanCode = (s) => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '')
 const cleanName = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 12).trim();
 
 /* ==================================================================
-   2. PROMPT DECK
+   PROMPT DECK
 ================================================================== */
 const DECK = [
   ['cooked', 'Who is most likely to peak in 10th grade?'],
@@ -978,7 +1003,7 @@ const DECK = [
 ].map(([kind, text]) => ({ kind, text: curly(text) }));
 
 /* ==================================================================
-   3. BOTS
+   BOTS
    {w} is the round's winner, {u} is whoever the bot is talking to.
 ================================================================== */
 const BOTS = [
@@ -1035,8 +1060,323 @@ const BOTS = [
 ];
 const botByName = (name) => BOTS.find((b) => b.name === name);
 
+/* ---------- rules: plain functions that change a room record ---------- */
+const Rules = {
+  blank: (code) => ({
+    code, rev: 0, phase: 'waiting', round: 0, deal: 0, players: [], roster: [], votes: {},
+    host: '', locked: false, out: [],
+    prompt: null, deck: [], queue: [], agenda: [], chat: [], chatSeq: 0, tally: {},
+    startedAt: 0, deadline: 0, closeAt: 0, pausedAt: 0, result: null, fx: null,
+  }),
+
+  seat(r, { id, name, bot = false, look }) {
+    const already = r.players.find((p) => p.id === id);
+    if (already) { already.away = 0; return already; }
+    if (r.players.length >= MAX_PLAYERS) return null;
+    const taken = new Set(r.players.map((p) => p.name.toLowerCase()));
+    let label = name;
+    for (let n = 2; taken.has(label.toLowerCase()); n++) label = `${name.slice(0, 10)} ${n}`;
+    const used = new Set(r.players.map((p) => p.look));
+    const order = bot ? [look] : [5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4];
+    const face = order.find((i) => !used.has(i)) ?? Array.from({ length: LOOK_COUNT }, (_, i) => i).find((i) => !used.has(i));
+    const player = { id, name: label, look: face, bot, away: 0 };
+    r.players.push(player);
+    if (!bot && !r.host) r.host = id;
+    return player;
+  },
+
+  unseat(r, id) {
+    const gone = r.players.find((p) => p.id === id);
+    r.players = r.players.filter((p) => p.id !== id);
+    r.agenda = r.agenda.filter((a) => a.id !== id);
+    if (r.host === id) r.host = r.players.find((p) => !p.bot)?.id ?? '';
+    return gone;
+  },
+
+  say(r, who, text, kind = 'msg', t = 0) {
+    r.chat.push({ n: ++r.chatSeq, t, id: who?.id ?? '', name: who?.name ?? '', look: who?.look ?? 0, text, kind });
+    r.chat = r.chat.slice(-60);
+  },
+
+  plan(r, at, job) { r.agenda.push({ at, ...job }); },
+
+  addBots(r, now) {
+    const here = new Set(r.players.map((p) => p.name));
+    const free = BOTS.filter((b) => !here.has(b.name) && !r.agenda.some((a) => a.job === 'join' && a.bot === b.name))
+      .slice(0, MAX_PLAYERS - r.players.length);
+    free.forEach((b, i) => Rules.plan(r, now + 260 + i * 330, { job: 'join', bot: b.name }));
+    const greeter = pick(free.length ? free : BOTS);
+    if (free.length) Rules.plan(r, now + 900 + free.length * 330, { job: 'say', bot: greeter.name, text: greeter.lines.join[0] });
+    return free.length > 0;
+  },
+
+  nextPrompt(r) {
+    if (r.queue.length) return r.queue.shift();
+    if (!r.deck.length) r.deck = shuffle(DECK.map((_, i) => i));
+    return DECK[r.deck.pop()];
+  },
+
+  deal(r, now, { prompt, sameRound = false } = {}) {
+    if (!sameRound) r.round++;
+    r.deal++;
+    r.phase = 'voting';
+    r.prompt = prompt || Rules.nextPrompt(r);
+    r.roster = r.players.filter((p) => !p.away).map(({ id, name, look, bot }) => ({ id, name, look, bot }));
+    r.votes = {};
+    r.startedAt = now;
+    r.deadline = now + VOTE_MS;
+    r.closeAt = 0;
+    r.pausedAt = 0;
+    r.result = null;
+    r.agenda = r.agenda.filter((a) => a.job === 'join');
+
+    // Bots lean toward one favourite per question, so most rounds have a clear loser.
+    const bots = shuffle(r.roster.filter((p) => p.bot));
+    const crowd = shuffle(r.roster.map((p) => p.id));
+    const weight = Object.fromEntries(crowd.map((id, i) => [id, i === 0 ? 3.4 : i === 1 ? 1.9 : 1]));
+    const lanes = Math.max(1, Math.ceil(bots.length / 5));
+    const clock = Array(lanes).fill(now);
+    bots.forEach((b, i) => {
+      const lane = i % lanes;
+      clock[lane] += rand(...BOT_GAP);
+      const options = r.roster.map((p) => [p.id, p.id === b.id ? 0.15 : weight[p.id]]);
+      let roll = Math.random() * options.reduce((sum, o) => sum + o[1], 0);
+      const target = options.find((o) => (roll -= o[1]) <= 0) ?? options[0];
+      Rules.plan(r, clock[lane], { job: 'vote', id: b.id, target: target[0] });
+    });
+    if (bots.length && Math.random() < 0.6) {
+      const b = pick(bots);
+      Rules.plan(r, now + rand(1500, 5200), { job: 'say', id: b.id, text: pick(botByName(b.name).lines.vote) });
+    }
+  },
+
+  vote(r, now, id, target) {
+    if (r.phase !== 'voting' || r.votes[id]) return false;
+    if (!r.roster.some((p) => p.id === id) || !r.roster.some((p) => p.id === target)) return false;
+    r.votes[id] = target;
+    Rules.checkClose(r, now);
+    return true;
+  },
+
+  name: (r, id) => r.players.find((p) => p.id === id)?.name ?? 'Someone',
+  voters: (r) => r.roster.filter((p) => r.players.some((q) => q.id === p.id)),
+
+  checkClose(r, now) {
+    if (r.phase === 'voting' && !r.closeAt && Rules.voters(r).every((p) => r.votes[p.id])) r.closeAt = now + SETTLE_MS;
+  },
+
+  finish(r, now) {
+    const total = Object.keys(r.votes).length;
+    const rows = r.roster.map((p) => {
+      const votes = Object.values(r.votes).filter((t) => t === p.id).length;
+      return { ...p, votes, pct: total ? Math.round((votes / total) * 1000) / 10 : 0 };
+    }).sort((a, b) => b.votes - a.votes);
+    const winners = total ? rows.filter((p) => p.votes === rows[0].votes) : [];
+    const kind = total ? r.prompt.kind : 'mistrial';
+    winners.forEach((w) => {
+      const t = (r.tally[w.id] ||= { cooked: 0, goated: 0 });
+      t[kind]++;
+    });
+    r.phase = 'verdict';
+    r.agenda = r.agenda.filter((a) => a.job === 'join');
+    r.result = { at: now, kind, total, rows, winners: winners.map((w) => w.id) };
+    r.votes = {}; // counted, so forget who picked who
+
+    const bots = shuffle(r.players.filter((p) => p.bot));
+    const solo = winners.length === 1 ? winners[0] : null;
+    let at = now + REVEAL_MS + 1100;
+    const speak = (b, key) => {
+      const text = pick(botByName(b.name).lines[key]).replaceAll('{w}', solo?.name ?? '');
+      Rules.plan(r, at, { job: 'say', id: b.id, text });
+      at += rand(900, 2100);
+    };
+    const accused = solo && bots.find((b) => b.id === solo.id);
+    const crowd = bots.filter((b) => b !== accused);
+    if (bots.length && total) {
+      if (crowd[0]) speak(crowd[0], solo ? kind : 'tie');
+      if (accused) speak(accused, kind === 'cooked' ? 'selfCooked' : 'selfGoated');
+      if (solo && crowd[1] && Math.random() < 0.55) speak(crowd[1], kind);
+    }
+  },
+
+  lastSeen: () => 0, // replaced by whoever is running the room
+
+  /* anything whose time has come */
+  isDue(r, now) {
+    if (r.players.some((p) => Rules.gone(r, p, now))) return true;
+    if (r.pausedAt) return false;
+    if (r.agenda.some((a) => a.at <= now)) return true;
+    return r.phase === 'voting' && now >= Math.min(r.deadline, r.closeAt || Infinity);
+  },
+  gone(r, p, now) {
+    if (p.bot) return false;
+    if (p.away) return now - p.away > AWAY_MS;
+    const seen = Rules.lastSeen(r, p.id);
+    return seen > 0 && now - seen > STALE_MS;
+  },
+  advance(r, now) {
+    if (!Rules.isDue(r, now)) return false;
+    r.players.filter((p) => Rules.gone(r, p, now)).forEach((p) => {
+      Rules.unseat(r, p.id);
+      Rules.say(r, null, `${p.name} left the room`, 'sys');
+    });
+    Rules.checkClose(r, now);
+    if (r.pausedAt) return true;
+    const due = r.agenda.filter((a) => a.at <= now).sort((a, b) => a.at - b.at);
+    r.agenda = r.agenda.filter((a) => a.at > now);
+    due.forEach((a) => {
+      if (a.job === 'join') {
+        const b = botByName(a.bot);
+        Rules.seat(r, { id: `bot-${b.name.toLowerCase()}`, name: b.name, bot: true, look: b.look });
+      } else if (a.job === 'vote') {
+        Rules.vote(r, now, a.id, a.target);
+      } else if (a.job === 'say') {
+        const who = r.players.find((p) => p.id === a.id || (a.bot && p.name === a.bot && p.bot));
+        if (who) Rules.say(r, who, a.text);
+      } else if (a.job === 'note') {
+        Rules.say(r, null, a.text, 'sys');
+      }
+    });
+    if (r.phase === 'voting' && now >= Math.min(r.deadline, r.closeAt || Infinity)) Rules.finish(r, now);
+    return true;
+  },
+
+  /* opening the study notes while playing alone stops the clock */
+  pause(r, now) {
+    const people = r.players.filter((p) => !p.bot && !p.away);
+    if (r.pausedAt || r.phase !== 'voting' || people.length !== 1) return false;
+    r.pausedAt = now;
+    return true;
+  },
+  resume(r, now) {
+    if (!r.pausedAt) return false;
+    const gap = now - r.pausedAt;
+    r.agenda.forEach((a) => { a.at += gap; });
+    r.startedAt += gap;
+    r.deadline += gap;
+    if (r.closeAt) r.closeAt += gap;
+    r.pausedAt = 0;
+    return true;
+  },
+};
+
+/* ---------- everything a player can do ----------
+   (room, now, player id, arguments) => false when nothing changed.
+   The same functions run in the browser for same-browser rooms and on
+   the server for online rooms, so a modified page can't cheat. */
+const clip_ = (s, n) => String(s ?? '').replace(/\s+/g, ' ').trim().slice(0, n);
+const Ops = {
+  bots: (r, now) => Rules.addBots(r, now),
+  start(r, now) {
+    if (r.phase !== 'waiting' || r.players.length < 2) return false;
+    Rules.deal(r, now);
+  },
+  vote(r, now, id, { deal, target }) {
+    return r.deal === deal && Rules.vote(r, now, id, target);
+  },
+  skip(r, now, id, { deal }) {
+    if (r.phase !== 'voting' || r.deal !== deal || r.closeAt) return false;
+    Rules.say(r, null, `${Rules.name(r, id)} skipped that one`, 'sys');
+    r.deck = shuffle(r.deck);
+    Rules.deal(r, now, { sameRound: true });
+  },
+  next(r, now, id, { deal }) {
+    if (r.phase !== 'verdict' || r.deal !== deal) return false;
+    if (r.players.filter((p) => !p.away).length < 2) r.phase = 'waiting';
+    else Rules.deal(r, now);
+  },
+  ask(r, now, id, { text, kind, when }) {
+    const prompt = { text: curly(clip_(text, 110)), kind: kind === 'goated' ? 'goated' : 'cooked', by: Rules.name(r, id) };
+    if (prompt.text.length < 4) return false;
+    if (when === 'next') {
+      if (r.queue.length >= 10) return false;
+      r.queue.push(prompt);
+      Rules.say(r, null, `${prompt.by} saved a question for next round`, 'sys');
+    } else {
+      if (r.phase === 'waiting' || r.players.length < 2) return false;
+      Rules.say(r, null, `${prompt.by} wrote a question`, 'sys');
+      Rules.deal(r, now, { prompt, sameRound: r.phase === 'voting' });
+    }
+  },
+  chat(r, now, id, { text }) {
+    const who = r.players.find((p) => p.id === id);
+    const line = clip_(text, 120);
+    if (!who || !line || r.chat.filter((m) => m.id === id && now - m.t < 4000).length >= 8) return false;
+    Rules.say(r, who, line, 'msg', now);
+    const bots = r.players.filter((p) => p.bot);
+    if (bots.length && Math.random() < 0.6) {
+      const b = pick(bots);
+      Rules.plan(r, now + rand(...BOT_GAP), { job: 'say', id: b.id, text: pick(botByName(b.name).lines.reply).replaceAll('{u}', who.name) });
+    }
+  },
+  rage(r, now, id) {
+    const who = r.players.find((p) => p.id === id);
+    if (!who || now - (r.fx?.at ?? 0) < 1500) return false;
+    r.fx = { n: (r.fx?.n ?? 0) + 1, name: who.name, at: now };
+    Rules.say(r, null, `${who.name} left the chat`, 'sys');
+    Rules.plan(r, now + 4000, { job: 'note', text: `${who.name} came back 4 seconds later` });
+    const bots = r.players.filter((p) => p.bot);
+    if (bots.length) {
+      const b = pick(bots);
+      Rules.plan(r, now + rand(1500, 2600), { job: 'say', id: b.id, text: pick(botByName(b.name).lines.rage).replaceAll('{u}', who.name) });
+    }
+  },
+  pause: (r, now) => Rules.pause(r, now),
+  resume: (r, now) => Rules.resume(r, now),
+  leave(r, now, id) {
+    const gone = Rules.unseat(r, id);
+    if (!gone) return false;
+    Rules.say(r, null, `${gone.name} left the room`, 'sys');
+    Rules.checkClose(r, now);
+  },
+  away(r, now, id) {
+    const p = r.players.find((q) => q.id === id);
+    if (!p) return false;
+    p.away = now;
+  },
+  /* host only */
+  kick(r, now, id, { target }) {
+    if (r.host !== id || target === id) return false;
+    const gone = Rules.unseat(r, target);
+    if (!gone) return false;
+    if (!gone.bot) r.out = [...r.out, target].slice(-40);
+    Rules.say(r, null, `${gone.name} was removed`, 'sys');
+    Rules.checkClose(r, now);
+  },
+  lock(r, now, id, { on }) {
+    if (r.host !== id || r.locked === !!on) return false;
+    r.locked = !!on;
+    Rules.say(r, null, on ? 'The room is locked' : 'The room is open again', 'sys');
+  },
+};
+
+/* what other people's devices are allowed to see: who has voted but not
+   for whom, and nothing about upcoming bot votes, questions or the deck */
+function publicView(r) {
+  const { deck, votes, queue, agenda, ...rest } = r;
+  return {
+    ...rest,
+    deck: [],
+    votes: Object.fromEntries(Object.keys(votes).map((id) => [id, 1])),
+    queue: queue.map((q) => ({ by: q.by })),
+    agenda: agenda.map((a) => ({ at: a.at, job: a.job })),
+  };
+}
+/* </core> */
+
 /* ==================================================================
-   4. FACES
+   2. PAGE HELPERS
+================================================================== */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+const pctText = (n) => `${Number.isInteger(n) ? n : n.toFixed(1)}%`;
+const HOT_MS = 4000;        // countdown turns red under this
+
+
+/* ==================================================================
+   3. FACES
    Every player is a stack of plain shapes. Winning a round rewrites
    the face: cooked gets charred, goated grows horns.
 ================================================================== */
@@ -1124,7 +1464,7 @@ function avatar(look, mood = '', cls = '') {
 }
 
 /* ==================================================================
-   5. STORAGE
+   4. STORAGE
    Falls back to memory when the browser blocks storage.
 ================================================================== */
 function makeStore(kind) {
@@ -1146,20 +1486,22 @@ const shared = makeStore('localStorage');   // every tab
 const mine = makeStore('sessionStorage');   // this tab only
 
 /* ==================================================================
-   6. ROOM STATE
+   5. SAME-BROWSER ROOMS
+   Used for solo mode and when there is no connection.
    The room is one JSON record in localStorage. Any tab may change it:
    take the lock, read the newest copy, change it, save, broadcast.
    Everything timed is stored as an absolute timestamp, so whichever
    tab is awake moves the game along and no tab has to be the host.
 ================================================================== */
 const TAB = uid();
-const me = { id: '', name: '', code: '' };
+const me = { id: '', key: '', name: '', code: '' };
 let room = null;
 
 const roomKey = (code) => `cog:room:${code}`;
 const seenKey = (code, id) => `cog:seen:${code}:${id}`;
 const parse = (raw) => { try { return JSON.parse(raw); } catch { return null; } };
 const readRoom = (code) => parse(shared.get(roomKey(code)));
+Rules.lastSeen = (r, id) => Number(shared.get(seenKey(r.code, id)) || 0);
 
 const channel = (() => {
   try { return new BroadcastChannel('cooked-or-goated'); } catch { return null; }
@@ -1189,205 +1531,17 @@ const mutate = (change, code = me.code) => (code ? locked(roomKey(code), () => c
 
 function receive(next) {
   if (!next || next.code !== me.code) return;
+  if (next.out?.includes(me.id)) {
+    const code = me.code;
+    toLobby();
+    UI.toast(`The host removed you from ${code}`);
+    return;
+  }
   if (room && room.code === next.code && next.rev <= room.rev) return;
   const prev = room;
   room = next;
   UI.render(prev);
 }
-
-/* ---------- changes to a room (pure, run inside commit) ---------- */
-const Rules = {
-  blank: (code) => ({
-    code, rev: 0, phase: 'waiting', round: 0, deal: 0, players: [], roster: [], votes: {},
-    prompt: null, deck: [], queue: [], agenda: [], chat: [], chatSeq: 0, tally: {},
-    startedAt: 0, deadline: 0, closeAt: 0, pausedAt: 0, result: null, fx: null,
-  }),
-
-  seat(r, { id, name, bot = false, look }) {
-    const already = r.players.find((p) => p.id === id);
-    if (already) { already.away = 0; return already; }
-    if (r.players.length >= MAX_PLAYERS) return null;
-    const taken = new Set(r.players.map((p) => p.name.toLowerCase()));
-    let label = name;
-    for (let n = 2; taken.has(label.toLowerCase()); n++) label = `${name.slice(0, 10)} ${n}`;
-    const used = new Set(r.players.map((p) => p.look));
-    const order = bot ? [look] : [5, 6, 7, 8, 9, 10, 11, 0, 1, 2, 3, 4];
-    const face = order.find((i) => !used.has(i)) ?? LOOKS.findIndex((_, i) => !used.has(i));
-    const player = { id, name: label, look: face, bot, away: 0 };
-    r.players.push(player);
-    return player;
-  },
-
-  unseat(r, id) {
-    const gone = r.players.find((p) => p.id === id);
-    r.players = r.players.filter((p) => p.id !== id);
-    r.agenda = r.agenda.filter((a) => a.id !== id);
-    return gone;
-  },
-
-  say(r, who, text, kind = 'msg') {
-    r.chat.push({ n: ++r.chatSeq, id: who?.id ?? '', name: who?.name ?? '', look: who?.look ?? 0, text, kind });
-    r.chat = r.chat.slice(-60);
-  },
-
-  plan(r, at, job) { r.agenda.push({ at, ...job }); },
-
-  addBots(r, now) {
-    const here = new Set(r.players.map((p) => p.name));
-    const free = BOTS.filter((b) => !here.has(b.name) && !r.agenda.some((a) => a.job === 'join' && a.bot === b.name))
-      .slice(0, MAX_PLAYERS - r.players.length);
-    free.forEach((b, i) => Rules.plan(r, now + 260 + i * 330, { job: 'join', bot: b.name }));
-    const greeter = pick(free.length ? free : BOTS);
-    if (free.length) Rules.plan(r, now + 900 + free.length * 330, { job: 'say', bot: greeter.name, text: greeter.lines.join[0] });
-    return free.length > 0;
-  },
-
-  nextPrompt(r) {
-    if (r.queue.length) return r.queue.shift();
-    if (!r.deck.length) r.deck = shuffle(DECK.map((_, i) => i));
-    return DECK[r.deck.pop()];
-  },
-
-  deal(r, now, { prompt, sameRound = false } = {}) {
-    if (!sameRound) r.round++;
-    r.deal++;
-    r.phase = 'voting';
-    r.prompt = prompt || Rules.nextPrompt(r);
-    r.roster = r.players.filter((p) => !p.away).map(({ id, name, look, bot }) => ({ id, name, look, bot }));
-    r.votes = {};
-    r.startedAt = now;
-    r.deadline = now + VOTE_MS;
-    r.closeAt = 0;
-    r.pausedAt = 0;
-    r.result = null;
-    r.agenda = r.agenda.filter((a) => a.job === 'join');
-
-    // Bots lean toward one favourite per question, so most rounds have a clear loser.
-    const bots = shuffle(r.roster.filter((p) => p.bot));
-    const crowd = shuffle(r.roster.map((p) => p.id));
-    const weight = Object.fromEntries(crowd.map((id, i) => [id, i === 0 ? 3.4 : i === 1 ? 1.9 : 1]));
-    const lanes = Math.max(1, Math.ceil(bots.length / 5));
-    const clock = Array(lanes).fill(now);
-    bots.forEach((b, i) => {
-      const lane = i % lanes;
-      clock[lane] += rand(...BOT_GAP);
-      const options = r.roster.map((p) => [p.id, p.id === b.id ? 0.15 : weight[p.id]]);
-      let roll = Math.random() * options.reduce((sum, o) => sum + o[1], 0);
-      const target = options.find((o) => (roll -= o[1]) <= 0) ?? options[0];
-      Rules.plan(r, clock[lane], { job: 'vote', id: b.id, target: target[0] });
-    });
-    if (bots.length && Math.random() < 0.6) {
-      const b = pick(bots);
-      Rules.plan(r, now + rand(1500, 5200), { job: 'say', id: b.id, text: pick(botByName(b.name).lines.vote) });
-    }
-  },
-
-  vote(r, now, id, target) {
-    if (r.phase !== 'voting' || r.votes[id]) return false;
-    if (!r.roster.some((p) => p.id === id) || !r.roster.some((p) => p.id === target)) return false;
-    r.votes[id] = target;
-    Rules.checkClose(r, now);
-    return true;
-  },
-
-  voters: (r) => r.roster.filter((p) => r.players.some((q) => q.id === p.id)),
-
-  checkClose(r, now) {
-    if (r.phase === 'voting' && !r.closeAt && Rules.voters(r).every((p) => r.votes[p.id])) r.closeAt = now + SETTLE_MS;
-  },
-
-  finish(r, now) {
-    const total = Object.keys(r.votes).length;
-    const rows = r.roster.map((p) => {
-      const votes = Object.values(r.votes).filter((t) => t === p.id).length;
-      return { ...p, votes, pct: total ? Math.round((votes / total) * 1000) / 10 : 0 };
-    }).sort((a, b) => b.votes - a.votes);
-    const winners = total ? rows.filter((p) => p.votes === rows[0].votes) : [];
-    const kind = total ? r.prompt.kind : 'mistrial';
-    winners.forEach((w) => {
-      const t = (r.tally[w.id] ||= { cooked: 0, goated: 0 });
-      t[kind]++;
-    });
-    r.phase = 'verdict';
-    r.agenda = r.agenda.filter((a) => a.job === 'join');
-    r.result = { at: now, kind, total, rows, winners: winners.map((w) => w.id) };
-
-    const bots = shuffle(r.players.filter((p) => p.bot));
-    const solo = winners.length === 1 ? winners[0] : null;
-    let at = now + REVEAL_MS + 1100;
-    const speak = (b, key) => {
-      const text = pick(botByName(b.name).lines[key]).replaceAll('{w}', solo?.name ?? '');
-      Rules.plan(r, at, { job: 'say', id: b.id, text });
-      at += rand(900, 2100);
-    };
-    const accused = solo && bots.find((b) => b.id === solo.id);
-    const crowd = bots.filter((b) => b !== accused);
-    if (bots.length && total) {
-      if (crowd[0]) speak(crowd[0], solo ? kind : 'tie');
-      if (accused) speak(accused, kind === 'cooked' ? 'selfCooked' : 'selfGoated');
-      if (solo && crowd[1] && Math.random() < 0.55) speak(crowd[1], kind);
-    }
-  },
-
-  /* anything whose time has come */
-  isDue(r, now) {
-    if (r.players.some((p) => Rules.gone(r, p, now))) return true;
-    if (r.pausedAt) return false;
-    if (r.agenda.some((a) => a.at <= now)) return true;
-    return r.phase === 'voting' && now >= Math.min(r.deadline, r.closeAt || Infinity);
-  },
-  gone(r, p, now) {
-    if (p.bot) return false;
-    if (p.away) return now - p.away > AWAY_MS;
-    const seen = Number(shared.get(seenKey(r.code, p.id)) || 0);
-    return seen > 0 && now - seen > STALE_MS;
-  },
-  advance(r, now) {
-    if (!Rules.isDue(r, now)) return false;
-    r.players.filter((p) => Rules.gone(r, p, now)).forEach((p) => {
-      Rules.unseat(r, p.id);
-      shared.del(seenKey(r.code, p.id));
-      Rules.say(r, null, `${p.name} left the room`, 'sys');
-    });
-    Rules.checkClose(r, now);
-    if (r.pausedAt) return true;
-    const due = r.agenda.filter((a) => a.at <= now).sort((a, b) => a.at - b.at);
-    r.agenda = r.agenda.filter((a) => a.at > now);
-    due.forEach((a) => {
-      if (a.job === 'join') {
-        const b = botByName(a.bot);
-        Rules.seat(r, { id: `bot-${b.name.toLowerCase()}`, name: b.name, bot: true, look: b.look });
-      } else if (a.job === 'vote') {
-        Rules.vote(r, now, a.id, a.target);
-      } else if (a.job === 'say') {
-        const who = r.players.find((p) => p.id === a.id || (a.bot && p.name === a.bot && p.bot));
-        if (who) Rules.say(r, who, a.text);
-      } else if (a.job === 'note') {
-        Rules.say(r, null, a.text, 'sys');
-      }
-    });
-    if (r.phase === 'voting' && now >= Math.min(r.deadline, r.closeAt || Infinity)) Rules.finish(r, now);
-    return true;
-  },
-
-  /* opening the study notes while playing alone stops the clock */
-  pause(r, now) {
-    const people = r.players.filter((p) => !p.bot && !p.away);
-    if (r.pausedAt || r.phase !== 'voting' || people.length !== 1) return false;
-    r.pausedAt = now;
-    return true;
-  },
-  resume(r, now) {
-    if (!r.pausedAt) return false;
-    const gap = now - r.pausedAt;
-    r.agenda.forEach((a) => { a.at += gap; });
-    r.startedAt += gap;
-    r.deadline += gap;
-    if (r.closeAt) r.closeAt += gap;
-    r.pausedAt = 0;
-    return true;
-  },
-};
 
 /* ---------- finding rooms open in this browser ---------- */
 function liveRooms() {
@@ -1405,6 +1559,187 @@ function liveRooms() {
     return [];
   });
 }
+
+/* ==================================================================
+   6. ONLINE ROOMS
+   Same rules, run by a server (supabase/functions/room), so a code
+   works on any phone. Changes arrive over a WebSocket; if a network
+   blocks those, the page asks for updates every second or two instead.
+   The key below is meant to be public: it can only listen to a room
+   whose secret channel name you were given when you joined.
+================================================================== */
+const HOME = 'https://cooked-or-goated.vercel.app/';
+const Cloud = {
+  api: 'https://sbfvlbsivnsioryioyzg.supabase.co',
+  key: 'sb_publishable_zauQK3Z4LKugMfOOtbc2Jg_d0zcCbYg',
+  region: 'ap-southeast-1',   // next to the database
+  up: null,                   // null until the first answer, then true or false
+  live: 0,                    // rooms active right now, everywhere
+  on: false,                  // this tab is in an online room
+  offset: 0, best: Infinity,  // server clock minus ours, from the fastest reply
+  topic: '', socket: null, heard: false, tries: 0, beatTimer: 0, retryTimer: 0,
+  mine: null,                 // { deal, target }: our own vote, which nobody else is sent
+  asked: 0, busy: false, dueAt: 0,
+
+  async call(body, { beacon = false, patience = 9000 } = {}) {
+    const url = `${Cloud.api}/functions/v1/room?forceFunctionRegion=${Cloud.region}`;
+    const text = JSON.stringify({ id: me.id, key: me.key, code: me.code, ...body });
+    // plain text keeps this a "simple" request: one round trip, not two
+    if (beacon) { try { navigator.sendBeacon(url, text); } catch { /* closing anyway */ } return null; }
+    const sent = Date.now();
+    try {
+      const res = await fetch(url, { method: 'POST', body: text, signal: AbortSignal.timeout(patience) });
+      const data = await res.json();
+      const back = Date.now();
+      if (data.now && back - sent < Cloud.best + 40) {
+        Cloud.best = Math.min(Cloud.best, back - sent);
+        Cloud.offset = data.now - (sent + back) / 2;
+      }
+      if (data.err === 'down') throw new Error('down');
+      Cloud.up = true;
+      return data;
+    } catch {
+      return { ok: false, err: 'offline' };
+    }
+  },
+  async hello() {
+    const d = await Cloud.call({ a: 'hello' }, { patience: 6000 });
+    Cloud.up = d.ok;
+    Cloud.live = d.live ?? 0;
+    UI.lobby();
+  },
+
+  enter(data) {
+    Cloud.on = true;
+    Cloud.topic = data.topic;
+    Cloud.take(data);
+    Cloud.listen();
+  },
+  quit() {
+    Cloud.on = false;
+    Cloud.topic = '';
+    Cloud.mine = null;
+    Cloud.heard = false;
+    clearTimeout(Cloud.retryTimer);
+    clearInterval(Cloud.beatTimer);
+    const s = Cloud.socket;
+    Cloud.socket = null;
+    try { s?.close(); } catch { /* already gone */ }
+  },
+  /* a reply or a broadcast */
+  take(data) {
+    if (!data.room || data.room.code !== me.code) return;
+    if ('mine' in data) Cloud.mine = data.mine ? { deal: data.room.deal, target: data.mine } : Cloud.pending(data.room);
+    Cloud.show(data.room);
+  },
+  // keep a vote that's still on its way to the server
+  pending: (next) => (Cloud.mine?.deal === next.deal && Cloud.mine.sending ? Cloud.mine : null),
+  show(next) {
+    if (Cloud.mine && Cloud.mine.deal === next.deal && next.phase === 'voting') next.votes[me.id] = Cloud.mine.target;
+    receive(next);
+  },
+
+  async run(op, args = {}) {
+    if (op === 'vote') {
+      // lock it in on screen straight away
+      Cloud.mine = { deal: args.deal, target: args.target, sending: true };
+      const prev = structuredClone(room);
+      room.votes[me.id] = args.target;
+      UI.render(prev);
+    }
+    const data = await Cloud.call({ a: 'do', op, args });
+    if (!Cloud.on) return false;
+    if (op === 'vote' && Cloud.mine?.deal === args.deal) {
+      if (data.ok) Cloud.mine.sending = false;
+      if (data.ok ? !data.mine && data.room?.phase === 'voting' && data.room.deal === args.deal : true) {
+        Cloud.mine = null;
+        delete room.votes[me.id];
+        $$('.lock').forEach((el) => el.remove());
+        UI.render(room);
+        UI.toast('That vote didn\'t go through. Tap again.');
+      }
+    }
+    return Cloud.settle(data);
+  },
+  async sync() {
+    if (Cloud.busy) return;
+    Cloud.busy = true;
+    Cloud.asked = Date.now();
+    const data = await Cloud.call({ a: 'sync' });
+    Cloud.busy = false;
+    if (Cloud.on) await Cloud.settle(data);
+  },
+  async settle(data) {
+    if (data.ok) { UI.offline(false); Cloud.take(data); return true; }
+    if (data.err === 'unseated') { // signal dropped for a while: take the seat back
+      const again = await Cloud.call({ a: 'join', name: me.name });
+      if (Cloud.on && again.ok) { Cloud.take(again); return true; }
+      if (!Cloud.on) return false;
+      data = again;
+    }
+    const gone = {
+      missing: `Room ${me.code} has closed`, removed: `The host removed you from ${me.code}`,
+      locked: `${me.code} is locked now`, full: `${me.code} filled up while you were away`, bad: `Lost your seat in ${me.code}`,
+    }[data.err];
+    if (gone) { toLobby(); UI.toast(gone); } else if (data.err === 'offline') UI.offline(true);
+    return false;
+  },
+
+  /* ---------- live updates ---------- */
+  listen() {
+    if (!Cloud.on || Cloud.socket) return;
+    let s;
+    try { s = new WebSocket(`${Cloud.api.replace(/^http/, 'ws')}/realtime/v1/websocket?apikey=${Cloud.key}&vsn=1.0.0`); }
+    catch { return; } // polling covers it
+    Cloud.socket = s;
+    const topic = `realtime:${Cloud.topic}`;
+    let ref = 0;
+    const push = (t, event, payload) => { if (s.readyState === 1) s.send(JSON.stringify({ topic: t, event, payload, ref: String(++ref), join_ref: t === 'phoenix' ? null : '1' })); };
+    s.onopen = () => {
+      push(topic, 'phx_join', { config: { broadcast: { ack: false, self: false }, presence: { enabled: false }, postgres_changes: [], private: true } });
+      clearInterval(Cloud.beatTimer);
+      Cloud.beatTimer = setInterval(() => push('phoenix', 'heartbeat', {}), 24000);
+    };
+    s.onmessage = ({ data }) => {
+      const m = parse(data);
+      if (!m || m.topic !== topic || s !== Cloud.socket) return;
+      if (m.event === 'broadcast' && m.payload?.event === 'room') Cloud.take({ room: m.payload.payload });
+      else if (m.event === 'phx_reply' && m.ref === '1') {
+        if (m.payload.status === 'ok') {
+          Cloud.heard = true;
+          Cloud.tries = 0;
+          Cloud.sync(); // catch anything missed while connecting
+        } else s.close();
+      } else if (m.event === 'phx_error' || m.event === 'phx_close') s.close();
+    };
+    s.onclose = () => {
+      if (s !== Cloud.socket) return;
+      Cloud.socket = null;
+      Cloud.heard = false;
+      clearInterval(Cloud.beatTimer);
+      Cloud.retryTimer = setTimeout(Cloud.listen, Math.min(30000, 1000 * 2 ** Cloud.tries++));
+    };
+  },
+
+  /* called about six times a second */
+  tick() {
+    const t = Date.now();
+    const gap = Cloud.heard ? 25000 : document.hidden ? 8000 : room?.phase === 'voting' ? 1000 : 1800;
+    if (t - Cloud.asked > gap) return void Cloud.sync();
+    // Something is due: the first player asks the server to move on, the
+    // others only step in if that doesn't happen.
+    if (!room || !Rules.isDue(room, clock() - 60)) { Cloud.dueAt = 0; return; }
+    Cloud.dueAt ||= t;
+    const here = room.players.filter((p) => !p.bot && !p.away).map((p) => p.id);
+    const turn = Math.max(0, here.indexOf(me.id));
+    if (t - Cloud.dueAt >= turn * 500 && t - Cloud.asked > 280) Cloud.sync();
+  },
+};
+
+/* the room's clock: the server's when online, ours otherwise */
+const clock = () => Date.now() + (Cloud.on ? Cloud.offset : 0);
+/* every player action goes through here */
+const run = (op, args = {}) => (Cloud.on ? Cloud.run(op, args) : mutate((r, now) => Ops[op](r, now, me.id, args)));
 
 /* ==================================================================
    7. SOUND
@@ -1719,9 +2054,10 @@ const Screens = {
         <div class="codebox" aria-hidden="true">${r.code.split('').map((c) => `<span><i>${c}</i></span>`).join('')}</div>
         <div class="row">
           <button class="btn" data-act="copy-room" type="button">${ICON.copy} Copy code</button>
-          <button class="btn" data-act="new-window" type="button">Open another player</button>
+          ${Cloud.on ? '<button class="btn btn-cobalt" data-act="invite" type="button">Invite link</button>' : ''}
+          <button class="btn wide-only" data-act="new-window" type="button">Open another player</button>
         </div>
-        <p class="hint">Every tab or window you open in this browser is its own player.</p>
+        <p class="hint">${Cloud.on ? `Friends open <b>${esc(siteURL().replace(/^https?:\/\/|\/(index\.html)?$/g, ''))}</b> and type this code.` : 'This room is only in this browser. Every tab or window you open is its own player.'}</p>
         <button class="btn btn-big btn-lime" data-act="start" id="startBtn" type="button">Start round 1</button>
       </div>
       <div class="wait-right">
@@ -1810,6 +2146,8 @@ const Screens = {
 const UI = {
   key: '',
   lobbyCode: '',
+  typed: false,     // did a person type this code, or did we make it up
+  looked: null,     // what the server said about a typed code
   lastChat: 0,
   lastFx: 0,
   unread: 0,
@@ -1846,6 +2184,8 @@ const UI = {
       UI.lastTick = -1;
     }
     $('#barRoom').textContent = room ? `${room.code}${room.round ? ` / R${room.round}` : ''}` : '';
+    if (!$('#people').hidden) UI.people();
+    if (prev?.phase === 'verdict' && room?.phase === 'waiting') UI.toast('Everyone else left. Invite someone or add bots.');
     if (!room) return UI.lobby();
     UI.chat(!prev || prev.code !== room.code);
     if (room.phase === 'waiting') UI.waiting(fresh);
@@ -1858,20 +2198,55 @@ const UI = {
   lobby() {
     if (UI.key !== 'lobby') return;
     const rooms = liveRooms();
-    $('#badgeText').textContent = rooms.length ? `LIVE ROOMS ACTIVE: ${rooms.length}` : 'LIVE ROOMS ACTIVE';
-    const typed = cleanCode($('#codeInput').value);
-    const match = rooms.find((r) => r.code === typed);
-    $('#joinBtn').textContent = match ? `Join ${typed}` : 'Create room';
-    $('#codeHint').textContent = match
-      ? `${match.players.map((p) => p.name).join(', ')} ${match.players.length === 1 ? 'is' : 'are'} in there.`
-      : 'Works across tabs and windows of this browser.';
-    const list = rooms.filter((r) => r.code !== typed);
+    const count = rooms.length + Cloud.live;
+    $('#badgeText').textContent = count ? `LIVE ROOMS ACTIVE: ${count}` : 'LIVE ROOMS ACTIVE';
+    const code = cleanCode($('#codeInput').value);
+    const match = rooms.find((r) => r.code === code);
+    const seen = UI.looked?.code === code ? UI.looked : null;
+    const crowd = (n) => `${n} ${n === 1 ? 'player' : 'players'} in there.`;
+    if (!$('#joinBtn').disabled) $('#joinBtn').textContent = match || seen?.found ? `Join ${code}` : UI.typed && code.length === 4 && !seen && Cloud.up !== false ? `Find ${code}` : 'Create room';
+    $('#codeHint').textContent = match ? crowd(match.players.length)
+      : code.length < 4 ? 'A code is 4 letters or numbers.'
+      : Cloud.up === false ? 'No connection. Rooms only work in this browser for now.'
+      : seen ? (seen.locked ? `${code} is locked by its host.` : seen.found ? crowd(seen.players) : `No room ${code} yet. You can start it.`)
+      : UI.typed ? `Looking for ${code}` : 'Friends join with this code from any phone.';
+    const list = rooms.filter((r) => r.code !== code);
     const box = $('#rooms');
-    const html = list.length ? `<h2>Open right now</h2>${list.map((r) => `
+    const html = list.length ? `<h2>Open in this browser</h2>${list.map((r) => `
       <div class="room-row"><b>${r.code}</b><span>${r.players.length} ${r.players.length === 1 ? 'player' : 'players'}</span>
       <button class="btn btn-small" data-act="pick-room" data-code="${r.code}" type="button">Join</button></div>`).join('')}` : '';
     if (box.dataset.html !== html) { box.innerHTML = html; box.dataset.html = html; }
     box.hidden = !list.length;
+  },
+
+  /* ask the server whether a typed code is a real room */
+  look() {
+    clearTimeout(UI.lookTimer);
+    const code = cleanCode($('#codeInput')?.value);
+    if (!UI.typed || code.length !== 4) return;
+    UI.lookTimer = setTimeout(async () => {
+      const d = await Cloud.call({ a: 'peek', code });
+      if (d.ok) UI.looked = { code, found: d.found, players: d.players, locked: d.locked };
+      else if (d.err === 'offline') Cloud.up = false;
+      UI.lobby();
+    }, 250);
+  },
+  offline(yes) { $('#netNote').hidden = !yes; },
+
+  /* who's here, invite, and the host's controls */
+  people() {
+    if (!room) return;
+    const host = room.host === me.id;
+    $('#peopleCode').textContent = room.code;
+    $('#peopleList').innerHTML = room.players.map((p) => `
+      <li>${avatar(p.look, '', 'av-mini')}<span>${esc(p.name)}${p.id === me.id ? ' (you)' : ''}</span>
+        ${p.id === room.host ? '<small class="mono">HOST</small>' : p.bot ? '<small class="mono">BOT</small>' : ''}
+        ${host && p.id !== me.id ? `<button class="btn btn-small" data-act="kick" data-pid="${esc(p.id)}" type="button" aria-label="Remove ${esc(p.name)}">Remove</button>` : ''}</li>`).join('');
+    $('#peopleInvite').hidden = !Cloud.on;
+    const lock = $('#peopleLock');
+    lock.hidden = !host;
+    lock.textContent = room.locked ? 'Unlock the room' : 'Lock the room';
+    $('#peopleNote').textContent = room.locked ? 'Locked. Nobody new can join.' : host ? 'Lock the room once everyone is in, so nobody can guess the code.' : 'Anyone with the code can join.';
   },
 
   /* ---------- waiting room ---------- */
@@ -1930,7 +2305,7 @@ const UI = {
   /* countdown, runs every animation frame */
   frame() {
     if (room?.phase === 'voting') {
-      const now = room.pausedAt || Date.now();
+      const now = room.pausedAt || clock();
       const left = Math.max(0, Math.min(VOTE_MS, room.deadline - now));
       $('#timerFill').style.transform = `scaleX(${left / VOTE_MS})`;
       $('#timerNum').textContent = `${(left / 1000).toFixed(1)}s`;
@@ -1952,7 +2327,7 @@ const UI = {
     q.textContent = room.queue.length ? `Up next: a question from ${room.queue[0].by}` : '';
     if (!fresh) return;
     UI.fitVerdict();
-    const age = Date.now() - room.result.at;
+    const age = clock() - room.result.at;
     if (age > REVEAL_MS || calm()) UI.land(age > REVEAL_MS + 1500);
     else UI.reveal();
   },
@@ -1971,7 +2346,7 @@ const UI = {
   async reveal() {
     const run = UI.revealRun;
     const { kind, rows, winners, at } = room.result;
-    const wait = (ms) => new Promise((ok) => setTimeout(ok, Math.max(0, at + ms - Date.now())));
+    const wait = (ms) => new Promise((ok) => setTimeout(ok, Math.max(0, at + ms - clock())));
     const final = !winners.length ? 'NOBODY' : winners.length > 1 ? 'TIE' : rows.find((p) => p.id === winners[0]).name;
     const el = document.createElement('div');
     el.id = 'reveal';
@@ -1982,7 +2357,7 @@ const UI = {
       <div class="rv rv-lime display ${kind === 'goated' ? 'win' : ''}"><span>GOATED</span></div>`;
     document.body.append(el);
     const slot = $('.rv-mid span', el);
-    Sound.roll(Math.max(0, Date.now() - at) / 1000);
+    Sound.roll(Math.max(0, clock() - at) / 1000);
     let t = 0, i = 0;
     for (const gap of [60, 60, 60, 70, 70, 80, 90, 110, 140, 180]) {
       slot.textContent = rows[i % rows.length].name;
@@ -2060,7 +2435,7 @@ const UI = {
     const fx = room.fx;
     if (!fx || fx.n <= UI.lastFx) return;
     UI.lastFx = fx.n;
-    if (firstLook || Date.now() - fx.at > 3000) return;
+    if (firstLook || clock() - fx.at > 3000) return;
     $('#rage')?.remove();
     const el = document.createElement('div');
     el.id = 'rage';
@@ -2321,7 +2696,7 @@ const Notes = {
       document.body.style.overflow = 'hidden';
       document.activeElement?.blur?.();
       Notes.dress('notes');
-      if (room) mutate((r, now) => Rules.pause(r, now));
+      if (room && room.phase === 'voting') run('pause');
     } else {
       el.hidden = true;
       document.body.style.overflow = '';
@@ -2330,7 +2705,7 @@ const Notes = {
       if (Notes.focus?.isConnected) Notes.focus.focus?.({ preventScroll: true });
       Notes.dress('game');
       Sound.hush(false);
-      if (room) mutate((r, now) => Rules.resume(r, now));
+      if (room?.pausedAt) run('resume');
     }
   },
   drawRows() {
@@ -2393,9 +2768,14 @@ const Notes = {
 /* ==================================================================
    12. ACTIONS
 ================================================================== */
+const newKey = () => Array.from(crypto.getRandomValues(new Uint8Array(20)), (b) => b.toString(16).padStart(2, '0')).join('');
 function remember() {
-  mine.set('cog:me', JSON.stringify({ id: me.id, name: me.name, code: me.code }));
+  mine.set('cog:me', JSON.stringify({ id: me.id, key: me.key, name: me.name, code: me.code, online: Cloud.on }));
 }
+/* a page opened from disk can't be shared, so invite to the website */
+const siteURL = () => (/^https?:/.test(location.protocol) ? location.href.split('#')[0] : HOME);
+const inviteLink = () => `${siteURL()}#${room.code}`;
+
 async function copyText(text) {
   try { await navigator.clipboard.writeText(text); }
   catch {
@@ -2410,14 +2790,17 @@ async function copyText(text) {
   UI.toast(`Copied ${text}`);
 }
 
-async function enter(code, name, withBots = false) {
-  me.name = name;
-  let seat = null, full = false;
+/* a room inside this browser */
+async function enterLocal(code, name, withBots = false) {
+  Cloud.quit();
+  let seat = null, stop = '';
   await locked(roomKey(code), () => {
     const live = liveRooms().some((r) => r.code === code);
     const r = (live && readRoom(code)) || Rules.blank(code);
+    if (r.out.includes(me.id)) { stop = `The host removed you from ${code}`; return; }
+    if (r.locked) { stop = `${code} is locked`; return; }
     seat = Rules.seat(r, { id: me.id, name });
-    if (!seat) { full = true; return; }
+    if (!seat) { stop = `${code} is full. ${MAX_PLAYERS} players max.`; return; }
     me.name = seat.name;
     me.code = code;
     room = null;
@@ -2430,41 +2813,59 @@ async function enter(code, name, withBots = false) {
     post({ t: 'room', code, room: r });
     receive(r);
   });
-  if (full) return UI.toast(`${code} is full. ${MAX_PLAYERS} players max.`);
+  if (stop) return UI.toast(stop);
   remember();
 }
 
+/* a room on the server; returns an error word when it can't */
+async function enterOnline(how, code, name) {
+  const data = await Cloud.call({ a: how, code, name });
+  if (!data.ok) return data.err;
+  me.name = data.name;
+  me.code = code;
+  room = null;
+  UI.lastFx = data.room.fx?.n ?? 0;
+  Cloud.enter(data);
+  remember();
+  return '';
+}
+
+function toLobby() {
+  Cloud.quit();
+  me.code = '';
+  room = null;
+  UI.lobbyCode = makeCode();
+  UI.typed = false;
+  UI.looked = null;
+  remember();
+  $('#chat').classList.remove('open');
+  UI.offline(false);
+  UI.closeModal('people');
+  UI.closeModal('custom');
+  UI.render(null);
+}
+
 async function leave() {
+  if (Cloud.on) {
+    Cloud.call({ a: 'do', op: 'leave' });
+    toLobby();
+    Cloud.hello();
+    return;
+  }
   const code = me.code;
   await locked(roomKey(code), () => {
-    commit(code, (r) => {
-      const gone = Rules.unseat(r, me.id);
-      if (gone) Rules.say(r, null, `${gone.name} left the room`, 'sys');
-      Rules.checkClose(r, Date.now());
-    });
+    commit(code, (r, now) => Ops.leave(r, now, me.id));
     me.code = '';
     room = null;
     shared.del(seenKey(code, me.id));
     const left = readRoom(code);
     if (left && !left.players.some((p) => !p.bot)) shared.del(roomKey(code));
   });
-  UI.lobbyCode = makeCode();
-  remember();
-  $('#chat').classList.remove('open');
-  UI.render(null);
+  toLobby();
   post({ t: 'lobby' });
 }
 
-const sayAs = (text) => mutate((r, now) => {
-  const who = r.players.find((p) => p.id === me.id);
-  if (!who) return false;
-  Rules.say(r, who, text);
-  const bots = r.players.filter((p) => p.bot);
-  if (bots.length && Math.random() < 0.6) {
-    const b = pick(bots);
-    Rules.plan(r, now + rand(...BOT_GAP), { job: 'say', id: b.id, text: pick(botByName(b.name).lines.reply).replaceAll('{u}', who.name) });
-  }
-});
+const sayAs = (text) => run('chat', { text });
 
 const Act = {
   theme() {
@@ -2479,9 +2880,10 @@ const Act = {
 
   'copy-lobby'() { const c = cleanCode($('#codeInput').value); if (c.length === 4) copyText(c); else UI.toast('A code is 4 letters or numbers'); },
   'copy-room'() { copyText(room.code); },
-  reroll() { UI.lobbyCode = makeCode(); $('#codeInput').value = UI.lobbyCode; UI.lobby(); },
+  reroll() { UI.typed = false; UI.lobbyCode = makeCode(); $('#codeInput').value = UI.lobbyCode; UI.lobby(); },
   'pick-room'(b) {
     UI.lobbyCode = b.dataset.code;
+    UI.typed = true;
     $('#codeInput').value = UI.lobbyCode;
     UI.lobby();
     if (cleanName($('#nameInput').value)) $('[data-form="join"]').requestSubmit();
@@ -2499,7 +2901,7 @@ const Act = {
     const name = cleanName($('#nameInput').value) || 'New Kid';
     let code = makeCode();
     while (readRoom(code)) code = makeCode();
-    enter(code, name, true);
+    enterLocal(code, name, true);
   },
 
   'new-window'() {
@@ -2507,50 +2909,30 @@ const Act = {
     const win = window.open(url, '_blank', 'noopener,popup,width=480,height=860');
     if (!win) setTimeout(() => { if (document.hasFocus()) UI.toast(`Or open a new tab and join ${room?.code ?? 'the room'}`); }, 1200);
   },
-  'add-bots'() { mutate((r, now) => Rules.addBots(r, now)); },
-  start() {
-    mutate((r, now) => {
-      if (r.phase !== 'waiting' || r.players.length < 2) return false;
-      Rules.deal(r, now);
-    });
-  },
+  'add-bots'() { run('bots'); },
+  start() { run('start'); },
 
   vote(b) {
     if (b.disabled) return;
     const deal = room.deal, target = b.dataset.target;
     Sound.lock();
-    mutate((r, now) => (r.deal === deal ? Rules.vote(r, now, me.id, target) : false));
+    run('vote', { deal, target });
   },
-  skip() {
-    const deal = room.deal;
-    mutate((r, now) => {
-      if (r.phase !== 'voting' || r.deal !== deal || r.closeAt) return false;
-      Rules.say(r, null, `${me.name} skipped that one`, 'sys');
-      r.deck = shuffle(r.deck);
-      Rules.deal(r, now, { sameRound: true });
-    });
-  },
-  next() {
-    const deal = room.deal;
-    mutate((r, now) => {
-      if (r.phase !== 'verdict' || r.deal !== deal) return false;
-      if (r.players.filter((p) => !p.away).length < 2) { UI.toast('Everyone else left. Add bots to keep going.'); r.phase = 'waiting'; return true; }
-      Rules.deal(r, now);
-    });
-  },
-  rage() {
-    mutate((r, now) => {
-      const who = r.players.find((p) => p.id === me.id);
-      if (!who) return false;
-      r.fx = { n: (r.fx?.n ?? 0) + 1, name: who.name, at: now };
-      Rules.say(r, null, `${who.name} left the chat`, 'sys');
-      Rules.plan(r, now + 4000, { job: 'note', text: `${who.name} came back 4 seconds later` });
-      const bots = r.players.filter((p) => p.bot);
-      if (bots.length) {
-        const b = pick(bots);
-        Rules.plan(r, now + rand(1500, 2600), { job: 'say', id: b.id, text: pick(botByName(b.name).lines.rage).replaceAll('{u}', who.name) });
-      }
-    });
+  skip() { run('skip', { deal: room.deal }); },
+  next() { run('next', { deal: room.deal }); },
+  rage() { run('rage'); },
+
+  people() { UI.people(); UI.openModal('people', $('#people [data-act="people-close"]')); },
+  'people-close'() { UI.closeModal('people'); },
+  kick(b) { run('kick', { target: b.dataset.pid }); },
+  lock() { run('lock', { on: !room.locked }); },
+  async invite() {
+    const link = inviteLink();
+    if (matchMedia('(pointer: coarse)').matches && navigator.share) {
+      try { await navigator.share({ title: 'COOKED OR GOATED?', text: `Join room ${room.code}`, url: link }); return; }
+      catch (err) { if (err.name === 'AbortError') return; }
+    }
+    copyText(link);
   },
 
   custom() {
@@ -2572,6 +2954,37 @@ const Act = {
   'gpa-del'(b) { Notes.classes.splice(Number(b.closest('tr').dataset.i), 1); Notes.drawRows(); },
 };
 
+async function join(code, name) {
+  if (liveRooms().some((r) => r.code === code)) return enterLocal(code, name);
+  const button = $('#joinBtn');
+  if (button.disabled) return;
+  const wasDown = Cloud.up === false;
+  button.disabled = true;
+  button.textContent = 'Connecting';
+  // an untouched code is a new room; a typed one is looked up first
+  let err = UI.looked?.code === code && UI.looked.found ? await enterOnline('join', code, name)
+    : UI.typed && UI.looked?.code !== code ? await enterOnline('join', code, name)
+    : await enterOnline('create', code, name);
+  if (err === 'missing') {
+    UI.looked = { code, found: false };
+    UI.toast(`No room ${code} right now. Check the code.`);
+  } else if (err === 'taken') {
+    if (UI.typed) err = await enterOnline('join', code, name);
+    else { UI.lobbyCode = makeCode(); $('#codeInput').value = UI.lobbyCode; err = await enterOnline('create', UI.lobbyCode, name); }
+  }
+  if (err === 'offline') {
+    Cloud.up = false;
+    if (!UI.typed || wasDown) { UI.toast('No connection, so this room stays in this browser'); return enterLocal(code, name); }
+    UI.toast('Can\'t reach online rooms. Check your connection.');
+  }
+  const why = {
+    full: `${code} is full. ${MAX_PLAYERS} players max.`, locked: `${code} is locked. Ask the host to open it.`,
+    removed: `The host removed you from ${code}`, slow: 'Too many tries. Wait a minute.', busy: 'That room is busy. Try again.', bad: 'That didn\'t work. Try again.',
+  }[err];
+  if (why) UI.toast(why);
+  if (err && $('#joinBtn')) { $('#joinBtn').disabled = false; UI.lobby(); }
+}
+
 const Submit = {
   join() {
     const name = cleanName($('#nameInput').value);
@@ -2585,7 +2998,7 @@ const Submit = {
       input.focus();
       return UI.toast('A code is 4 letters or numbers');
     }
-    enter(code, name);
+    return join(code, name);
   },
   say() {
     const input = $('#sayInput');
@@ -2603,20 +3016,12 @@ const Submit = {
       box.focus();
       return UI.toast('Write a question first');
     }
-    const prompt = { text: curly(text), kind: new FormData(form).get('kind'), by: me.name };
+    const kind = new FormData(form).get('kind');
     const now_ = button?.value !== 'next';
     box.value = '';
     $('#customCount').textContent = '0/110';
     UI.closeModal('custom');
-    mutate((r, now) => {
-      if (now_) {
-        Rules.say(r, null, `${me.name} wrote a question`, 'sys');
-        Rules.deal(r, now, { prompt, sameRound: r.phase === 'voting' });
-      } else {
-        r.queue.push(prompt);
-        Rules.say(r, null, `${me.name} saved a question for next round`, 'sys');
-      }
-    });
+    run('ask', { text, kind, when: now_ ? 'now' : 'next' });
     if (!now_) UI.toast('Saved for next round');
   },
 };
@@ -2633,7 +3038,7 @@ document.addEventListener('click', (e) => {
   }
   const b = e.target.closest('[data-act]');
   if (b && !b.disabled) Act[b.dataset.act]?.(b, e);
-  else if (e.target.id === 'custom') UI.closeModal('custom');
+  else if (e.target.id === 'custom' || e.target.id === 'people') UI.closeModal(e.target.id);
   else if (e.target.id === 'story' || e.target.classList?.contains('story-in')) UI.closeModal('story');
 });
 document.addEventListener('submit', (e) => {
@@ -2656,7 +3061,9 @@ document.addEventListener('input', (e) => {
     t.setSelectionRange(at, at);
     t.classList.remove('bad');
     UI.lobbyCode = t.value;
+    UI.typed = true;
     UI.lobby();
+    UI.look();
   } else if (t.id === 'nameInput') { t.classList.remove('bad'); me.name = t.value.slice(0, 12); }
   else if (t.id === 'customText') { t.classList.remove('bad'); $('#customCount').textContent = `${t.value.length}/110`; }
   else if (t.id === 'nSearch') Notes.find(t.value);
@@ -2677,7 +3084,7 @@ window.addEventListener('keydown', (e) => {
     lastEsc = now;
     if (Notes.open) return;
     if ($('#rage')) $('#rage').remove();
-    else if (!UI.closeModal('custom') && !UI.closeModal('story') && $('#chat').classList.contains('open')) Act['chat-close']();
+    else if (!UI.closeModal('custom') && !UI.closeModal('people') && !UI.closeModal('story') && $('#chat').classList.contains('open')) Act['chat-close']();
     return;
   }
   if ((e.key === 'Enter' && !e.shiftKey) && e.target.id === 'customText') {
@@ -2709,12 +3116,14 @@ window.addEventListener('resize', () => {
 /* ---------- messages from other tabs ---------- */
 if (channel) channel.onmessage = ({ data }) => {
   if (data.t === 'room') {
+    if (Cloud.on) return;
     if (data.code === me.code) receive(data.room);
     else if (!me.code) UI.lobby();
   } else if (data.t === 'lobby' && !me.code) UI.lobby();
   else if (data.t === 'claim' && data.id === me.id && data.tab !== TAB && booted) post({ t: 'taken', to: data.tab });
 };
 window.addEventListener('storage', (e) => {
+  if (Cloud.on) return;
   if (me.code && e.key === roomKey(me.code) && e.newValue) receive(parse(e.newValue));
   else if (!me.code && booted && (!e.key || e.key.startsWith('cog:room:'))) UI.lobby();
 });
@@ -2724,6 +3133,7 @@ let beat = 0;
 function tick() {
   beat++;
   if (!me.code) { if (beat % 8 === 0) UI.lobby(); return; }
+  if (Cloud.on) return Cloud.tick();
   const now = Date.now();
   if (beat % 12 === 1) shared.set(seenKey(me.code, me.id), String(now));
   const stored = readRoom(me.code);
@@ -2735,16 +3145,17 @@ function tick() {
   } else if (Rules.isDue(room, now)) mutate((r, t) => Rules.advance(r, t));
 }
 
+document.addEventListener('visibilitychange', () => { if (!document.hidden && Cloud.on) { Cloud.listen(); Cloud.sync(); } });
+window.addEventListener('online', () => { if (Cloud.on) { Cloud.listen(); Cloud.sync(); } else if (!me.code) Cloud.hello(); });
+
 /* ---------- refresh keeps your seat, closing the tab gives it up ---------- */
 window.addEventListener('pagehide', () => {
-  if (me.code) commit(me.code, (r, now) => {
-    const p = r.players.find((q) => q.id === me.id);
-    if (!p) return false;
-    p.away = now;
-  });
+  if (Cloud.on) Cloud.call({ a: 'do', op: 'away' }, { beacon: true });
+  else if (me.code) commit(me.code, (r, now) => Ops.away(r, now, me.id));
 });
 window.addEventListener('pageshow', (e) => {
-  if (e.persisted && me.code) mutate((r) => { Rules.seat(r, { id: me.id, name: me.name }); });
+  if (e.persisted && Cloud.on) { Cloud.listen(); Cloud.sync(); }
+  else if (e.persisted && me.code) mutate((r) => { Rules.seat(r, { id: me.id, name: me.name }); });
 });
 
 /* ==================================================================
@@ -2766,6 +3177,7 @@ async function boot() {
   const linked = cleanCode(decodeURIComponent(location.hash.slice(1)));
   if (linked) history.replaceState(null, '', location.href.split('#')[0]);
   me.id = saved?.id || uid();
+  me.key = saved?.key || newKey();
   me.name = saved?.name || '';
 
   // "Duplicate tab" copies this tab's identity. Ask if someone already has it.
@@ -2776,20 +3188,31 @@ async function boot() {
     post({ t: 'claim', id: me.id, tab: TAB });
     await new Promise((ok) => setTimeout(ok, 160));
     channel.removeEventListener('message', listen);
-    if (taken) { me.id = uid(); me.name = ''; }
+    if (taken) { me.id = uid(); me.key = newKey(); me.name = ''; }
   }
   booted = true;
 
-  const back = !taken && saved?.code && !linked ? readRoom(saved.code) : null;
-  if (back && back.players.some((p) => p.id === me.id)) {
+  const resume = !taken && saved?.code && !linked;
+  const back = resume && !saved.online ? readRoom(saved.code) : null;
+  if (resume && saved.online) {
+    me.code = saved.code;
+    const data = await Cloud.call({ a: 'join', name: me.name });
+    if (data.ok) { UI.lastFx = data.room.fx?.n ?? 0; Cloud.enter(data); remember(); }
+    else me.code = '';
+  }
+  if (Cloud.on) { /* back in the online room */ }
+  else if (back && back.players.some((p) => p.id === me.id)) {
     me.code = saved.code;
     UI.lastFx = back.fx?.n ?? 0;
     shared.set(seenKey(me.code, me.id), String(Date.now()));
     await mutate((r, now) => { Rules.seat(r, { id: me.id, name: me.name }); Rules.resume(r, now); });
   } else {
     UI.lobbyCode = linked || (taken && saved.code) || makeCode();
+    UI.typed = !!linked || taken;
     remember();
     UI.render(null);
+    Cloud.hello();
+    UI.look();
   }
   setInterval(tick, 160);
   requestAnimationFrame(UI.frame);
